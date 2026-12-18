@@ -814,18 +814,40 @@ def get_seller_info(seller_id: int) -> dict[str, Any]:
         response.raise_for_status()
         data = response.json()
 
-        return {
-            "id": data.get("sellerId"),
-            "name": data.get("sellerName"),
-            "is_verified": data.get("isVerified", False),
-            "average_score": data.get("averageScore"),
-            "number_of_reviews": data.get("numberOfReviews", 0),
-            "verification": {
-                "bank_account": data.get("bankAccountVerified", False),
-                "identification": data.get("identificationVerified", False),
-                "phone_number": data.get("phoneNumberVerified", False),
-            },
+        verification = {
+            "bank_account": bool(data.get("bankAccount", data.get("bankAccountVerified", False))),
+            "identification": bool(data.get("identification", data.get("identificationVerified", False))),
+            "phone_number": bool(data.get("phoneNumber", data.get("phoneNumberVerified", False))),
         }
+
+        # Reviews come as a list per review system; prefer Marktplaats' own reviews
+        reviews = data.get("reviews") or []
+        review = next(
+            (r for r in reviews if r.get("reviewSystem") == "INTERNAL_REVIEWS"),
+            reviews[0] if reviews else {},
+        )
+
+        result = {
+            "id": data.get("sellerId", seller_id),
+            "name": data.get("sellerName"),
+            "is_verified": data.get("isVerified", all(verification.values())),
+            "average_score": review.get("rating", data.get("averageScore")),
+            "number_of_reviews": review.get("numberOfReviews", data.get("numberOfReviews", 0)),
+            "verification": verification,
+        }
+
+        payment_method = (data.get("paymentMethod") or {}).get("name")
+        if payment_method:
+            result["payment_method"] = payment_method
+
+        picture = (data.get("profilePictures") or {}).get("profilePicture")
+        if picture:
+            result["profile_picture"] = "https:" + picture if picture.startswith("//") else picture
+
+        if result["name"] is None:
+            result.pop("name")
+
+        return result
 
     except requests.RequestException as e:
         return {"error": f"Request failed: {str(e)}"}
