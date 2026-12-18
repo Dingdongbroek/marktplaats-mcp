@@ -281,9 +281,13 @@ def _extract_specs_from_description(description: str, title: str = "") -> dict[s
         r'(i[3579][-\s]?\d{4,5}\w*)',
         r'(intel\s+core\s+i[3579])',
         r'(ryzen\s*[3579]\s*\d{4}\w*)',
-        r'(m[123]\s*(pro|max)?)',
-        r'(apple\s+m[123])',
+        r'\b(apple\s+m[1-4](?:\s+(?:pro|max|ultra))?)\b',
+        r'\b(m[1-4](?:\s+(?:pro|max|ultra))?)\s*[-\s]?(?:chip|processor)\b',
     ]
+    # A bare "M2" only means an Apple chip in an Apple-device context
+    # (otherwise it matches square metres or listing IDs like "m2027145110").
+    if re.search(r'\b(macbook|imac|mac\s*mini|mac\s*studio|ipad)\b', text):
+        cpu_patterns.append(r'\b(m[1-4](?:\s+(?:pro|max|ultra))?)\b')
     for pattern in cpu_patterns:
         match = re.search(pattern, text)
         if match:
@@ -606,6 +610,21 @@ def search_listings(
     return result
 
 
+def _extract_page_config(soup: BeautifulSoup) -> dict:
+    """Return the JSON assigned to window.__CONFIG__ on a listing page, or {}."""
+    for script in soup.find_all("script"):
+        content = script.string or ""
+        if "window.__CONFIG__" not in content:
+            continue
+        match = re.search(r"window\.__CONFIG__\s*=\s*(\{.*\})\s*;?\s*$", content, re.S)
+        if match:
+            try:
+                return json.loads(match.group(1))
+            except json.JSONDecodeError:
+                return {}
+    return {}
+
+
 @mcp.tool()
 def get_listing_details(listing_id: str) -> dict[str, Any]:
     """
@@ -662,9 +681,38 @@ def get_listing_details(listing_id: str) -> dict[str, Any]:
             except (json.JSONDecodeError, TypeError):
                 pass
 
-        # Extract full description from page text
+        # Structured listing data embedded in the page
+        page_config = _extract_page_config(soup)
+        listing_data = page_config.get("listing", {}) if page_config else {}
+
+        # Seller info
+        seller = listing_data.get("seller") or {}
+        if seller:
+            seller_location = seller.get("location") or {}
+            result["seller"] = {
+                "id": seller.get("id"),
+                "name": seller.get("name"),
+                "type": "business" if seller.get("sellerType") == "TRADER" else "private",
+                "active_since": seller.get("activeSinceDiff"),
+                "city": seller_location.get("cityName"),
+                "all_ads_url": (
+                    f"https://www.marktplaats.nl{seller['allAdsUrl']}"
+                    if seller.get("allAdsUrl") else None
+                ),
+            }
+
+        # Extract full description: prefer the dedicated description element
         text = soup.get_text(separator="|||")
-        if "Beschrijving" in text:
+        desc_el = soup.select_one("[class*='Description-module-description']")
+        if desc_el:
+            desc_text = desc_el.get_text(separator="\n", strip=True)
+            desc_text = re.sub(r"\n{3,}", "\n\n", desc_text)
+            if desc_text:
+                result["description_full"] = desc_text
+                specs = _extract_specs_from_description(desc_text, result.get("title", ""))
+                if specs:
+                    result["specs"] = specs
+        elif "Beschrijving" in text:
             parts = text.split("|||")
             in_description = False
             description_lines = []
@@ -724,6 +772,14 @@ def get_listing_details(listing_id: str) -> dict[str, Any]:
             stats["saved"] = int(saved_match.group(1))
         if date_match:
             stats["online_since"] = date_match.group(1)
+
+        cfg_stats = listing_data.get("stats") or {}
+        if "viewCount" in cfg_stats:
+            stats["views"] = cfg_stats["viewCount"]
+        if "favoritedCount" in cfg_stats:
+            stats["saved"] = cfg_stats["favoritedCount"]
+        if cfg_stats.get("since"):
+            stats["online_since"] = cfg_stats["since"][:10]
 
         if stats:
             result["statistics"] = stats
