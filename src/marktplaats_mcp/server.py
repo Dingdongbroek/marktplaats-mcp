@@ -629,6 +629,12 @@ def search_listings(
     return result
 
 
+def _attribute_key(label: str) -> str:
+    """Turn an attribute label like "Werkgeheugen (RAM)" into "werkgeheugen"."""
+    label = re.sub(r"\(.*?\)", "", label).strip().lower()
+    return re.sub(r"\s+", "_", label)
+
+
 def _extract_page_config(soup: BeautifulSoup) -> dict:
     """Return the JSON assigned to window.__CONFIG__ on a listing page, or {}."""
     for script in soup.find_all("script"):
@@ -761,22 +767,26 @@ def get_listing_details(listing_id: str) -> dict[str, Any]:
                 if specs:
                     result["specs"] = specs
 
-        # Extract attributes/kenmerken
+        # Extract attributes/kenmerken from the "Kenmerken" list (label/value pairs)
         attributes = {}
-        attr_patterns = [
-            (r"Conditie\s*(\w+)", "conditie"),
-            (r"Merk\s*(\w+)", "merk"),
-            (r"Framehoogte\s*([\d\s\-totcm]+)", "framehoogte"),
-            (r"Schermgrootte\s*([\d\s\-inch]+)", "schermgrootte"),
-            (r"Werkgeheugen[^\d]*([\d]+\s*GB)", "werkgeheugen"),
-            (r"Processorsnelheid[^\d]*([\d,\.]+\s*GHz)", "processorsnelheid"),
-            (r"Type opslag\s*(\w+)", "type_opslag"),
-        ]
+        for item in soup.select("[class*='Attributes-module-item']"):
+            label_el = item.select_one("[class*='Attributes-module-label']")
+            value_el = item.select_one("[class*='Attributes-module-value']")
+            if not label_el or not value_el:
+                continue
+            label = label_el.get_text(" ", strip=True)
+            value = value_el.get_text(" ", strip=True)
+            if label and value:
+                attributes[_attribute_key(label)] = value
 
-        for pattern, key in attr_patterns:
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                attributes[key] = match.group(1).strip()
+        # Fallback for older page layouts: only match "Label|||Value" pairs, so
+        # words in the description (e.g. "perfecte conditie en ...") are skipped
+        if not attributes:
+            for label in ("Conditie", "Merk", "Framehoogte", "Schermgrootte",
+                          "Werkgeheugen", "Processorsnelheid", "Type opslag"):
+                match = re.search(rf"\|\|\|\s*{label}[^|]*\|\|\|\s*([^|]+?)\s*\|\|\|", text)
+                if match:
+                    attributes[_attribute_key(label)] = match.group(1).strip()
 
         if attributes:
             result["attributes"] = attributes
