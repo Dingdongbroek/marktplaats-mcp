@@ -664,8 +664,10 @@ def get_listing_details(listing_id: str) -> dict[str, Any]:
     if not listing_id:
         return {"error": "Please provide a listing_id"}
 
-    # Ensure ID has the 'm' prefix
-    if not listing_id.startswith("m"):
+    # Bare numbers get the 'm' prefix; IDs that already have a letter prefix
+    # (m for regular listings, a for business/Admarkt listings) are kept
+    listing_id = listing_id.strip()
+    if listing_id.isdigit():
         listing_id = f"m{listing_id}"
 
     try:
@@ -719,7 +721,12 @@ def get_listing_details(listing_id: str) -> dict[str, Any]:
             result["seller"] = {
                 "id": seller.get("id"),
                 "name": seller.get("name"),
-                "type": "business" if seller.get("sellerType") == "TRADER" else "private",
+                # Admarkt (paid business) listings carry no sellerType
+                "type": "business" if (
+                    seller.get("sellerType") == "TRADER"
+                    or (listing_data.get("flags") or {}).get("isAdmarkt")
+                    or seller.get("sellerWebsiteUrl")
+                ) else "private",
                 "active_since": seller.get("activeSinceDiff"),
                 "city": seller_location.get("cityName"),
                 "all_ads_url": (
