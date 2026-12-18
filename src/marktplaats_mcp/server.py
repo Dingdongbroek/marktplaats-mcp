@@ -497,7 +497,9 @@ def search_listings(
                  Condition: N=new, Z=as good as new, G=used, R=refurbished, D=defect.
 
     Returns:
-        Dictionary with total_count, returned_count, and list of listings
+        Dictionary with total, returned_count, offset, listings and (when more
+        results exist) next_offset. In compact mode only total, listings and
+        next_offset.
     """
     if not query and not category and not subcategory:
         return {"error": "Please provide a search query or category"}
@@ -573,10 +575,13 @@ def search_listings(
         return {"error": "Invalid response from Marktplaats"}
 
     # Format results based on compact mode
+    # The API sometimes ignores the limit (e.g. for fuzzy matches), so enforce it
+    raw_listings = data.get("listings", [])[: min(max(1, limit), 100)]
+
     if compact:
-        listings = [_format_listing_compact(listing) for listing in data.get("listings", [])]
+        listings = [_format_listing_compact(listing) for listing in raw_listings]
     else:
-        listings = [_format_listing(listing, include_specs=extract_specs) for listing in data.get("listings", [])]
+        listings = [_format_listing(listing, include_specs=extract_specs) for listing in raw_listings]
 
     # Filter by seller type if requested
     if seller_type:
@@ -602,12 +607,12 @@ def search_listings(
             "listings": listings,
         }
         if offset + len(listings) < total_count:
-            result["next"] = offset + len(listings)
+            result["next_offset"] = offset + len(listings)
         return result
 
     # Full response format
     result = {
-        "total_count": total_count,
+        "total": total_count,
         "returned_count": len(listings),
         "offset": offset,
         "listings": listings,
@@ -660,10 +665,12 @@ def get_listing_details(listing_id: str) -> dict[str, Any]:
     try:
         # Fetch the listing page
         response = _get_request(f"{LISTING_URL}/{listing_id}", headers=HTML_HEADERS)
-        response.raise_for_status()
 
-        if response.status_code == 404 or "niet gevonden" in response.text.lower():
-            return {"error": "Listing not found"}
+        # Check before raise_for_status(), which would turn a 404 into a raw error
+        if response.status_code in (404, 410) or "niet gevonden" in response.text.lower():
+            return {"error": f"Listing not found: {listing_id}"}
+
+        response.raise_for_status()
 
         soup = BeautifulSoup(response.text, "html.parser")
 
