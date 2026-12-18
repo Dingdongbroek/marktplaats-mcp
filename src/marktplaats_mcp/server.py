@@ -97,26 +97,38 @@ L1_CATEGORIES = {
 }
 
 # Common subcategories
+# Subcategory IDs as used by the search API (checked against its
+# RelevantCategories facet). "id" is a single ID or a list of IDs when one
+# name covers several Marktplaats subcategories.
 L2_CATEGORIES = {
     # Computers
-    "laptops": {"id": 339, "parent": 322},
-    "desktops": {"id": 340, "parent": 322},
-    "tablets": {"id": 2097, "parent": 322},
+    "laptops": {"id": [339, 325, 3020], "parent": 322},  # Windows, MacBooks, Chromebooks
+    "desktops": {"id": [328, 324], "parent": 322},  # Desktop pc's, Apple desktops
+    "tablets": {"id": [2722, 2844, 2723], "parent": 322},  # iPads, Android, Windows
     # Fietsen
-    "fietsen | dames": {"id": 446, "parent": 445},
-    "fietsen | heren": {"id": 447, "parent": 445},
-    "elektrische fietsen": {"id": 1901, "parent": 445},
-    "kinderfietsen": {"id": 449, "parent": 445},
+    "fietsen | dames": {"id": 447, "parent": 445},
+    "fietsen | heren": {"id": 453, "parent": 445},
+    "elektrische fietsen": {"id": 451, "parent": 445},
+    "kinderfietsen": {"id": 1917, "parent": 445},
     # Telefoons
-    "mobiele telefoons": {"id": 821, "parent": 820},
+    "mobiele telefoons": {
+        "id": [1953, 841, 837, 836, 834, 2897, 843, 1632, 1685, 1954, 842, 840],
+        "parent": 820,
+    },
     "iphone": {"id": 1953, "parent": 820},
-    "samsung": {"id": 1954, "parent": 820},
+    "samsung": {"id": 841, "parent": 820},
     # Auto's
-    "bmw": {"id": 92, "parent": 91},
-    "volkswagen": {"id": 127, "parent": 91},
-    "audi": {"id": 95, "parent": 91},
-    "mercedes-benz": {"id": 113, "parent": 91},
+    "bmw": {"id": 96, "parent": 91},
+    "volkswagen": {"id": 157, "parent": 91},
+    "audi": {"id": 93, "parent": 91},
+    "mercedes-benz": {"id": 130, "parent": 91},
 }
+
+
+def _l2_ids(info: dict) -> list[str]:
+    """Return a subcategory's ID(s) as strings for the l2CategoryIds parameter."""
+    ids = info["id"] if isinstance(info["id"], list) else [info["id"]]
+    return [str(i) for i in ids]
 
 
 class SortBy(str, Enum):
@@ -507,7 +519,9 @@ def search_listings(
     if subcategory:
         subcat_lower = subcategory.lower()
         if subcat_lower in L2_CATEGORIES:
-            params["l2CategoryId"] = str(L2_CATEGORIES[subcat_lower]["id"])
+            # The search API only applies subcategories via the plural key,
+            # repeated once per ID
+            params["l2CategoryIds"] = _l2_ids(L2_CATEGORIES[subcat_lower])
             params["l1CategoryId"] = str(L2_CATEGORIES[subcat_lower]["parent"])
         else:
             return {"error": f"Unknown subcategory: {subcategory}. Use list_categories to see available categories."}
@@ -864,12 +878,12 @@ def list_categories() -> dict[str, Any]:
         Dictionary with main categories and subcategories
     """
     main_categories = [
-        {"name": name.title(), "id": id_}
+        {"name": name[:1].upper() + name[1:], "id": id_}
         for name, id_ in sorted(L1_CATEGORIES.items())
     ]
 
     subcategories = [
-        {"name": name.title(), "id": info["id"], "parent_id": info["parent"]}
+        {"name": name[:1].upper() + name[1:], "id": info["id"], "parent_id": info["parent"]}
         for name, info in sorted(L2_CATEGORIES.items())
     ]
 
@@ -906,7 +920,9 @@ def get_category_filters(
     if subcategory:
         subcat_lower = subcategory.lower()
         if subcat_lower in L2_CATEGORIES:
-            params["l2CategoryId"] = str(L2_CATEGORIES[subcat_lower]["id"])
+            # The search API only applies subcategories via the plural key,
+            # repeated once per ID
+            params["l2CategoryIds"] = _l2_ids(L2_CATEGORIES[subcat_lower])
             params["l1CategoryId"] = str(L2_CATEGORIES[subcat_lower]["parent"])
         else:
             return {"error": f"Unknown subcategory: {subcategory}"}
